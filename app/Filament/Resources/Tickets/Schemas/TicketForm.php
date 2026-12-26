@@ -33,11 +33,10 @@ class TicketForm
                             ->columnSpanFull(),
                         Grid::make(4)
                             ->schema([
-                                TextInput::make('user_name')
+                                TextInput::make('reporter_name')
                                     ->label('Nama Pelapor')
-                                    ->default(fn () => auth()->user()?->name)
-                                    ->disabled()
-                                    ->dehydrated(false),
+                                    ->placeholder('Masukkan nama pelapor...')
+                                    ->required(),
                                 DatePicker::make('request_date')
                                     ->label('Tanggal Request')
                                     ->default(now())

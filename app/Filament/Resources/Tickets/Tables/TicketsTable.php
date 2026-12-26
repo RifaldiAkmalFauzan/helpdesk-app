@@ -19,6 +19,7 @@ class TicketsTable
     public static function configure(Table $table): Table
     {
         return $table
+            ->defaultSort('id', 'desc')
             ->columns([
                 TextColumn::make('title')
                     ->label('Area Kerja')
@@ -52,9 +53,9 @@ class TicketsTable
                 TextColumn::make('priority')
                     ->badge()
                     ->searchable(),
-                TextColumn::make('reporter.name')
+              TextColumn::make('reporter_display_name')
                     ->label('Reporter')
-                    ->sortable(),
+                    ->sortable(query: fn ($query, string $direction) => $query->orderBy('reporter_name', $direction)),
                 TextColumn::make('phone_number')
                     ->label('WhatsApp')
                     ->icon('heroicon-o-chat-bubble-left-right')
