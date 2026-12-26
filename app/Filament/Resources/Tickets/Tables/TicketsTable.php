@@ -2,17 +2,15 @@
 
 namespace App\Filament\Resources\Tickets\Tables;
 
-use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
-use Filament\Actions\EditAction;
+use App\Enums\UserRole;
 use Filament\Actions\Action;
-use Filament\Actions\ViewAction;
-use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Table;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\Radio;
-use Filament\Schemas\Components\Grid;
+use Filament\Forms\Components\Select;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class TicketsTable
 {
@@ -53,14 +51,31 @@ class TicketsTable
                 TextColumn::make('priority')
                     ->badge()
                     ->searchable(),
-              TextColumn::make('reporter_display_name')
+                TextColumn::make('reporter_display_name')
                     ->label('Reporter')
-                    ->sortable(query: fn ($query, string $direction) => $query->orderBy('reporter_name', $direction)),
+                    ->searchable(query: function (Builder $query, string $search): Builder {
+                        return $query->where(function (Builder $q) use ($search): void {
+                            $q->where('reporter_name', 'like', "%{$search}%")
+                                ->orWhereHas('reporter', fn (Builder $sub) => $sub->where('name', 'like', "%{$search}%"));
+                        });
+                    })
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderBy('reporter_name', $direction)),
                 TextColumn::make('phone_number')
                     ->label('WhatsApp')
                     ->icon('heroicon-o-chat-bubble-left-right')
                     ->color('success')
-                    ->url(fn ($record) => $record->phone_number ? "https://wa.me/" . (str_starts_with(preg_replace('/[^0-9]/', '', $record->phone_number), '0') ? '62' . substr(preg_replace('/[^0-9]/', '', $record->phone_number), 1) : preg_replace('/[^0-9]/', '', $record->phone_number)) : null)
+                    ->url(function ($record): ?string {
+                        if (! $record->phone_number) {
+                            return null;
+                        }
+
+                        $digits = preg_replace('/[^0-9]/', '', $record->phone_number);
+                        $waNumber = str_starts_with($digits, '0')
+                            ? '62' . substr($digits, 1)
+                            : $digits;
+
+                        return 'https://wa.me/' . $waNumber;
+                    })
                     ->openUrlInNewTab()
                     ->searchable(),
                 TextColumn::make('agent.name')
@@ -71,13 +86,6 @@ class TicketsTable
                     ->date()
                     ->sortable(),
                 TextColumn::make('rating_kepuasan')
-                    ->label('Kepuasan')
-                    ->numeric()
-                    ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: true),
-                TextColumn::make('rating_respon')
-                    ->label('Respon')
-                    ->numeric()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('rating_kualitas')
@@ -87,24 +95,78 @@ class TicketsTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                //
+                SelectFilter::make('department')
+                    ->label('Department')
+                    ->options([
+                        'IT' => 'IT',
+                        'GA' => 'GA',
+                    ]),
+                SelectFilter::make('category')
+                    ->label('Category')
+                    ->options([
+                        'Hardware' => 'Hardware',
+                        'Software' => 'Software',
+                    ]),
+                SelectFilter::make('status')
+                    ->label('Status')
+                    ->options([
+                        'Open' => 'Open',
+                        'In Progress' => 'In Progress',
+                        'Resolved' => 'Resolved',
+                        'Closed' => 'Closed',
+                    ]),
+                SelectFilter::make('priority')
+                    ->label('Priority')
+                    ->options([
+                        'Low' => 'Low',
+                        'Medium' => 'Medium',
+                        'High' => 'High',
+                    ]),
+                Filter::make('request_date')
+                    ->form([
+                        DatePicker::make('from')
+                            ->label('Dari Tanggal'),
+                        DatePicker::make('until')
+                            ->label('Sampai Tanggal'),
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        return $query
+                            ->when(
+                                $data['from'] ?? null,
+                                fn (Builder $q, $date): Builder => $q->whereDate('request_date', '>=', $date),
+                            )
+                            ->when(
+                                $data['until'] ?? null,
+                                fn (Builder $q, $date): Builder => $q->whereDate('request_date', '<=', $date),
+                            );
+                    }),
             ])
             ->actions([
                 Action::make('sendSurvey')
                     ->label('Kirim Link Survei (WA)')
                     ->icon('heroicon-o-paper-airplane')
                     ->color('success')
-                    ->url(fn ($record) => $record->phone_number ? "https://wa.me/" . (str_starts_with(preg_replace('/[^0-9]/', '', $record->phone_number), '0') ? '62' . substr(preg_replace('/[^0-9]/', '', $record->phone_number), 1) : preg_replace('/[^0-9]/', '', $record->phone_number)) . "?text=" . urlencode("Halo, perbaikan untuk tiket #" . $record->id . " (" . $record->title . ") telah selesai. Mohon kesediaannya untuk mengisi survei kepuasan singkat pada link berikut: " . route('public.survey.show', $record->token)) : null)
-                    ->openUrlInNewTab()
-                    ->visible(fn ($record) => $record->status === 'Resolved' && (auth()->user()?->role === \App\Enums\UserRole::Admin || auth()->user()?->role === \App\Enums\UserRole::ItStaff || auth()->user()?->role === \App\Enums\UserRole::GaStaff)),
+                    ->url(function ($record): ?string {
+                        if (! $record->phone_number) {
+                            return null;
+                        }
 
-                // Action to update status (General)
+                        $digits = preg_replace('/[^0-9]/', '', $record->phone_number);
+                        $waNumber = str_starts_with($digits, '0')
+                            ? '62' . substr($digits, 1)
+                            : $digits;
+
+                        $message = 'Halo, perbaikan untuk tiket #' . $record->id . ' (' . $record->title . ') telah selesai. Mohon kesediaannya untuk mengisi survei kepuasan singkat pada link berikut: ' . route('public.survey.show', $record->token);
+
+                        return 'https://wa.me/' . $waNumber . '?text=' . urlencode($message);
+                    })
+                    ->openUrlInNewTab(),
                 Action::make('updateStatus')
                     ->label('Update Status')
                     ->icon('heroicon-o-arrow-path')
-                    ->color('info')
                     ->form([
                         Select::make('status')
+                            ->label('Status')
                             ->options([
                                 'Open' => 'Open',
                                 'In Progress' => 'In Progress',
@@ -114,77 +176,26 @@ class TicketsTable
                             ->required(),
                         Select::make('agent_id')
                             ->label('Pilih Petugas (IT/GA)')
-                            ->relationship('agent', 'name', fn ($query) => $query->whereIn('role', [\App\Enums\UserRole::ItStaff, \App\Enums\UserRole::GaStaff, \App\Enums\UserRole::Admin]))
+                            ->relationship(
+                                'agent',
+                                'name',
+                                fn (Builder $query) => $query->whereIn('role', [
+                                    UserRole::ItStaff,
+                                    UserRole::GaStaff,
+                                    UserRole::Admin,
+                                ]),
+                            )
                             ->searchable()
                             ->preload(),
                     ])
                     ->action(function (array $data, $record): void {
                         $record->update($data);
                     })
-                    ->visible(fn () => auth()->user()?->role === \App\Enums\UserRole::Admin || auth()->user()?->role === \App\Enums\UserRole::ItStaff || auth()->user()?->role === \App\Enums\UserRole::GaStaff),
-
-                // Action specifically for Resolve/Completion with Rating
-                Action::make('resolve')
-                    ->label('Konfirmasi & Beri Rating')
-                    ->icon('heroicon-o-check-circle')
-                    ->color('success')
-                    ->form([
-                        DatePicker::make('work_date')
-                            ->label('Tanggal Selesai Pengerjaan')
-                            ->default(now())
-                            ->required(),
-                        Grid::make(1)
-                            ->schema([
-                                Radio::make('rating_kepuasan')
-                                    ->label('1. Bagaimana Tingkat Kepuasan Hasil Pengerjaan?')
-                                    ->options([
-                                        1 => '1 (Sangat tidak Puas)',
-                                        2 => '2',
-                                        3 => '3',
-                                        4 => '4',
-                                        5 => '5 (Sangat Puas)',
-                                    ])
-                                    ->inline()
-                                    ->required(),
-                                Radio::make('rating_respon')
-                                    ->label('2. Bagaimana Respon Perbaikan IT?')
-                                    ->options([
-                                        1 => '1 (Sangat tidak Puas)',
-                                        2 => '2',
-                                        3 => '3',
-                                        4 => '4',
-                                        5 => '5 (Sangat Puas)',
-                                    ])
-                                    ->inline()
-                                    ->required(),
-                                Radio::make('rating_kualitas')
-                                    ->label('3. Bagaimana Kualitas Pekerjaan IT?')
-                                    ->options([
-                                        1 => '1 (Sangat tidak Puas)',
-                                        2 => '2',
-                                        3 => '3',
-                                        4 => '4',
-                                        5 => '5 (Sangat Puas)',
-                                    ])
-                                    ->inline()
-                                    ->required(),
-                            ]),
-                    ])
-                    ->action(function (array $data, $record): void {
-                        $record->update(array_merge($data, ['status' => 'Closed']));
-                    })
-                    ->visible(fn ($record) => 
-                        ($record->status === 'In Progress' || $record->status === 'Resolved') && 
-                        (auth()->user()?->role === \App\Enums\UserRole::Admin || auth()->id() === $record->user_id)
-                    ),
-                
-                ViewAction::make(),
-                EditAction::make(),
-            ])
-            ->toolbarActions([
-                BulkActionGroup::make([
-                    DeleteBulkAction::make(),
-                ]),
+                    ->visible(fn (): bool => in_array(auth()->user()?->role, [
+                        UserRole::Admin,
+                        UserRole::ItStaff,
+                        UserRole::GaStaff,
+                    ], true)),
             ]);
     }
 }
